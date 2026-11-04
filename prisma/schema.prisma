@@ -1,0 +1,691 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             Int              @id @default(autoincrement())
+  username       String           @unique
+  email          String           @unique
+  password       String
+  fullName       String?
+  avatar         String?
+  isActive       Boolean          @default(true)
+  refreshToken   String?          @unique
+  mustChangePassword Boolean      @default(false)   // mật khẩu tạm do hệ thống gửi qua email
+  passwordChangedAt  DateTime?
+  // Xác thực 2 bước (TOTP - Google Authenticator)
+  twoFactorEnabled     Boolean  @default(false)
+  twoFactorSecret      String?                       // đã mã hóa AES-GCM; có giá trị nhưng chưa enabled = đang thiết lập
+  twoFactorBackupCodes String[] @default([])          // mã dự phòng đã băm SHA-256, dùng một lần
+  twoFactorLastStep    Int?                          // bước thời gian của mã vừa dùng, chống dùng lại mã
+  // Giới hạn đăng nhập sai
+  failedLoginCount     Int      @default(0)
+  lastFailedLoginAt    DateTime?
+  lockedUntil          DateTime?
+  lastLogin      DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  
+  roleAssignments RoleAssignment[]
+  assignedContacts Contact[]
+
+  posts            Post[]           @relation("PostAuthor")
+  reviewedPosts    Post[]           @relation("PostReviewer")
+  legalDocuments   LegalDocument[]
+  events           Event[]
+  lawyerProfile    Lawyer?
+
+  @@map("users")
+}
+
+model Role {
+  id             Int              @id @default(autoincrement())
+  name           String           @unique
+  description    String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  
+  roleAssignments RoleAssignment[]
+  permissions      RolePermission[]
+  
+  @@map("roles")
+}
+
+model Permission {
+  id             Int              @id @default(autoincrement())
+  name           String           @unique
+  resource       String
+  action         String
+  description    String?
+  createdAt      DateTime         @default(now())
+  
+  rolePermissions RolePermission[]
+  
+  @@map("permissions")
+}
+
+model RoleAssignment {
+  id             Int              @id @default(autoincrement())
+  userId         Int
+  roleId         Int
+  assignedBy     Int?
+  assignedAt     DateTime         @default(now())
+  
+  user           User             @relation(fields: [userId], references: [id])
+  role           Role             @relation(fields: [roleId], references: [id])
+  
+  @@unique([userId, roleId])
+  @@map("role_assignments")
+}
+
+model RolePermission {
+  id             Int              @id @default(autoincrement())
+  roleId         Int
+  permissionId   Int
+  createdAt      DateTime         @default(now())
+  
+  role           Role             @relation(fields: [roleId], references: [id])
+  permission     Permission       @relation(fields: [permissionId], references: [id])
+  
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model Office {
+  id             Int              @id @default(autoincrement())
+  name           String
+  address        String           @db.Text
+  latitude       Float?
+  longitude      Float?
+  phone          String
+  email          String?
+  workingHours   String?
+  isMain         Boolean          @default(false)
+  order          Int              @default(0)
+  isActive       Boolean          @default(true)
+  mapEmbed       String?          @db.Text  // URL nhúng Google Maps đã kiểm tra (chỉ lưu src, không lưu HTML)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  
+  @@index([isActive])
+  @@map("offices")
+}
+
+model Contact {
+  id             Int              @id @default(autoincrement())
+  fullName       String
+  email          String
+  phone          String
+  subject        String?
+  message        String           @db.Text
+  status         ContactStatus    @default(PENDING)
+  assignedTo     Int?
+  response       String?          @db.Text
+  respondedAt    DateTime?
+  isRead         Boolean          @default(false)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  
+  assignee       User?            @relation(fields: [assignedTo], references: [id])
+  
+  @@index([status])
+  @@index([assignedTo])
+  @@map("contacts")
+}
+
+model Lawyer {
+  id             Int              @id @default(autoincrement())
+  name           String
+  slug           String           @unique
+  position       String?
+  avatar         String?
+  email          String?
+  phone          String?
+  experience     Int?
+  specialization String?
+  biography      String?          @db.Text
+  education      String?          @db.Text
+  awards         String?          @db.Text
+  languages      String[]
+  isActive       Boolean          @default(true)
+  order          Int              @default(0)
+  isFeatured     Boolean          @default(false)
+
+  // Thông tin luật sư thành viên (CSDL tra cứu)
+  cardNumber        String?        @unique          // Số thẻ luật sư
+  cardIssuedDate    DateTime?
+  certificateNumber String?        @unique          // Số chứng chỉ hành nghề
+  certificateDate   DateTime?
+  joinedDate        DateTime?                       // Ngày gia nhập Đoàn
+  memberStatus      LawyerStatus   @default(PRACTICING)
+  gender            Gender?
+  birthYear         Int?
+  organizationId    Int?
+  userId            Int?           @unique          // Tài khoản để luật sư tự cập nhật hồ sơ
+
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization     PracticeOrganization? @relation(fields: [organizationId], references: [id])
+  user             User?                 @relation(fields: [userId], references: [id])
+  practiceAreas    LawyerPracticeArea[]
+  boardMemberships BoardMember[]
+
+  @@index([isActive])
+  @@index([order])
+  @@index([specialization])
+  @@index([memberStatus])
+  @@index([organizationId])
+  @@map("lawyers")
+}
+
+enum LawyerStatus {
+  PRACTICING   // Đang hành nghề
+  SUSPENDED    // Tạm ngừng hành nghề
+  TRANSFERRED  // Chuyển Đoàn
+  REMOVED      // Đã xoá tên
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+// Tổ chức hành nghề luật sư (VPLS, công ty luật)
+model PracticeOrganization {
+  id                 Int                @id @default(autoincrement())
+  name               String
+  slug               String             @unique
+  type               OrganizationType
+  registrationNumber String?            @unique   // Số giấy đăng ký hoạt động
+  registrationDate   DateTime?
+  representativeName String?
+  address            String?            @db.Text
+  phone              String?
+  email              String?
+  website            String?
+  status             OrganizationStatus @default(ACTIVE)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  lawyers            Lawyer[]
+
+  @@index([status])
+  @@index([type])
+  @@map("practice_organizations")
+}
+
+enum OrganizationType {
+  LAW_OFFICE        // Văn phòng luật sư
+  LLC_ONE_MEMBER    // Công ty luật TNHH một thành viên
+  LLC_MULTI_MEMBER  // Công ty luật TNHH hai thành viên trở lên
+  PARTNERSHIP       // Công ty luật hợp danh
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  DISSOLVED
+}
+
+// Lĩnh vực hành nghề (thay cho Lawyer.specialization dạng chuỗi)
+model PracticeArea {
+  id          Int                  @id @default(autoincrement())
+  name        String               @unique
+  slug        String               @unique
+  description String?              @db.Text
+  order       Int                  @default(0)
+
+  lawyers     LawyerPracticeArea[]
+
+  @@map("practice_areas")
+}
+
+model LawyerPracticeArea {
+  lawyerId       Int
+  practiceAreaId Int
+
+  lawyer         Lawyer       @relation(fields: [lawyerId], references: [id], onDelete: Cascade)
+  practiceArea   PracticeArea @relation(fields: [practiceAreaId], references: [id], onDelete: Cascade)
+
+  @@id([lawyerId, practiceAreaId])
+  @@map("lawyer_practice_areas")
+}
+
+enum ContactStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  CANCELLED
+}
+
+// =====================================================================
+// CỔNG THÔNG TIN ĐOÀN LUẬT SƯ
+// =====================================================================
+
+// Chuyên mục nhiều cấp, dùng chung cho bài viết và văn bản
+model Category {
+  id          Int            @id @default(autoincrement())
+  name        String
+  slug        String         @unique
+  type        CategoryType   @default(POST)
+  parentId    Int?
+  description String?        @db.Text
+  thumbnail   String?
+  order       Int            @default(0)
+  isActive    Boolean        @default(true)
+  showInMenu  Boolean        @default(true)
+  showOnHome  Boolean        @default(false)   // Hiển thị thành một khối trên trang chủ
+  homeOrder   Int?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  parent         Category?       @relation("CategoryTree", fields: [parentId], references: [id])
+  children       Category[]      @relation("CategoryTree")
+  posts          PostCategory[]
+  legalDocuments LegalDocument[]
+
+  @@index([type, isActive])
+  @@index([parentId])
+  @@index([showOnHome, homeOrder])
+  @@map("categories")
+}
+
+enum CategoryType {
+  POST
+  DOCUMENT
+}
+
+model Post {
+  id              Int            @id @default(autoincrement())
+  title           String
+  slug            String         @unique
+  summary         String?        @db.Text
+  content         String         @db.Text
+  thumbnail       String?
+  format          PostFormat     @default(STANDARD)
+  videoUrl        String?
+  status          PostStatus     @default(DRAFT)
+  isPinned        Boolean        @default(false)   // Ghim đầu chuyên mục
+  isFeatured      Boolean        @default(false)   // Tin nổi bật trang chủ
+  authorId        Int
+  authorDisplay   String?                          // Tên hiển thị, vd "Đoàn Luật sư tỉnh Ninh Bình"
+  source          String?
+  views           Int            @default(0)
+  metaTitle       String?
+  metaDescription String?        @db.Text
+  reviewedById    Int?
+  reviewedAt      DateTime?
+  publishedAt     DateTime?
+  legacyNewsId    Int?           @unique           // Truy vết dữ liệu chuyển từ bảng news
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  author          User           @relation("PostAuthor", fields: [authorId], references: [id])
+  reviewedBy      User?          @relation("PostReviewer", fields: [reviewedById], references: [id])
+  categories      PostCategory[]
+  tags            PostTag[]
+  attachments     Attachment[]
+  events          Event[]
+
+  @@index([status, publishedAt])
+  @@index([isPinned])
+  @@index([isFeatured])
+  @@index([authorId])
+  @@map("posts")
+}
+
+enum PostStatus {
+  DRAFT
+  PENDING     // Chờ duyệt
+  PUBLISHED
+  ARCHIVED
+}
+
+enum PostFormat {
+  STANDARD
+  VIDEO
+  GALLERY
+}
+
+model PostCategory {
+  postId     Int
+  categoryId Int
+  isPrimary  Boolean  @default(false)   // Chuyên mục chính, dùng cho breadcrumb
+
+  post       Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([postId, categoryId])
+  @@index([categoryId])
+  @@map("post_categories")
+}
+
+model Tag {
+  id    Int       @id @default(autoincrement())
+  name  String    @unique
+  slug  String    @unique
+
+  posts PostTag[]
+
+  @@map("tags")
+}
+
+model PostTag {
+  postId Int
+  tagId  Int
+
+  post   Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag    Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([postId, tagId])
+  @@index([tagId])
+  @@map("post_tags")
+}
+
+// File đính kèm (PDF, DOC, ảnh scan) cho bài viết, văn bản hoặc trang tĩnh
+model Attachment {
+  id              Int            @id @default(autoincrement())
+  fileUrl         String
+  fileName        String
+  mimeType        String?
+  size            Int?
+  order           Int            @default(0)
+  postId          Int?
+  legalDocumentId Int?
+  pageId          Int?
+  createdAt       DateTime       @default(now())
+
+  post            Post?          @relation(fields: [postId], references: [id], onDelete: Cascade)
+  legalDocument   LegalDocument? @relation(fields: [legalDocumentId], references: [id], onDelete: Cascade)
+  page            Page?          @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@index([postId])
+  @@index([legalDocumentId])
+  @@index([pageId])
+  @@map("attachments")
+}
+
+model LegalDocument {
+  id             Int                @id @default(autoincrement())
+  title          String                                 // Trích yếu
+  slug           String             @unique
+  documentNumber String?                                // Số hiệu, vd 856/QĐ-TTg
+  documentType   LegalDocumentType
+  issuingBody    String?                                // Cơ quan ban hành
+  signer         String?
+  issuedDate     DateTime?
+  effectiveDate  DateTime?
+  expiryDate     DateTime?
+  effectStatus   EffectStatus       @default(IN_EFFECT)
+  summary        String?            @db.Text
+  content        String?            @db.Text
+  categoryId     Int
+  isPublished    Boolean            @default(false)
+  publishedAt    DateTime?
+  views          Int                @default(0)
+  createdById    Int
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  category       Category           @relation(fields: [categoryId], references: [id])
+  createdBy      User               @relation(fields: [createdById], references: [id])
+  attachments    Attachment[]
+
+  @@index([categoryId])
+  @@index([documentType])
+  @@index([issuedDate])
+  @@index([isPublished, publishedAt])
+  @@map("legal_documents")
+}
+
+enum LegalDocumentType {
+  LAW              // Luật, Bộ luật
+  DECREE           // Nghị định
+  CIRCULAR         // Thông tư
+  DECISION         // Quyết định
+  RESOLUTION       // Nghị quyết
+  DIRECTIVE        // Chỉ thị
+  OFFICIAL_LETTER  // Công văn
+  NOTICE           // Thông báo
+  REGULATION       // Quy chế, Quy định
+  OTHER
+}
+
+enum EffectStatus {
+  NOT_YET_EFFECTIVE
+  IN_EFFECT
+  PARTIALLY_EXPIRED
+  EXPIRED
+}
+
+// Trang tĩnh: Giới thiệu, Quy chế, Lịch sử, Hướng dẫn hồ sơ...
+model Page {
+  id              Int          @id @default(autoincrement())
+  title           String
+  slug            String       @unique
+  summary         String?      @db.Text
+  content         String       @db.Text
+  thumbnail       String?
+  parentId        Int?
+  order           Int          @default(0)
+  isPublished     Boolean      @default(true)
+  metaTitle       String?
+  metaDescription String?      @db.Text
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  parent          Page?        @relation("PageTree", fields: [parentId], references: [id])
+  children        Page[]       @relation("PageTree")
+  attachments     Attachment[]
+
+  @@index([parentId])
+  @@map("pages")
+}
+
+// Nhiệm kỳ Ban Chủ nhiệm / Hội đồng
+model Term {
+  id          Int           @id @default(autoincrement())
+  name        String                       // vd "Nhiệm kỳ V (2022 - 2027)"
+  slug        String        @unique
+  startYear   Int
+  endYear     Int?
+  isCurrent   Boolean       @default(false)
+  description String?       @db.Text
+  coverImage  String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  members     BoardMember[]
+
+  @@index([startYear])
+  @@map("terms")
+}
+
+model BoardMember {
+  id            Int           @id @default(autoincrement())
+  termId        Int
+  board         BoardType     @default(EXECUTIVE_BOARD)
+  position      BoardPosition @default(MEMBER)
+  positionTitle String?                     // Ghi đè chức danh hiển thị nếu cần
+  lawyerId      Int?                        // Có thể trống với thành viên nhiệm kỳ cũ
+  fullName      String
+  photo         String?
+  order         Int           @default(0)
+
+  term          Term          @relation(fields: [termId], references: [id], onDelete: Cascade)
+  lawyer        Lawyer?       @relation(fields: [lawyerId], references: [id])
+
+  @@index([termId, board])
+  @@map("board_members")
+}
+
+enum BoardType {
+  EXECUTIVE_BOARD           // Ban Chủ nhiệm
+  REWARD_DISCIPLINE_COUNCIL // Hội đồng khen thưởng, kỷ luật
+}
+
+enum BoardPosition {
+  CHAIRMAN       // Chủ nhiệm / Chủ tịch
+  VICE_CHAIRMAN  // Phó Chủ nhiệm / Phó Chủ tịch
+  MEMBER         // Uỷ viên
+  SECRETARY      // Thư ký
+}
+
+// Lịch công tác, lịch họp, bồi dưỡng, kiểm tra tập sự
+model Event {
+  id                   Int       @id @default(autoincrement())
+  title                String
+  slug                 String    @unique
+  description          String?   @db.Text
+  type                 EventType @default(WORK_SCHEDULE)
+  startAt              DateTime
+  endAt                DateTime?
+  location             String?
+  registrationUrl      String?
+  registrationDeadline DateTime?
+  postId               Int?                 // Bài thông báo liên quan
+  isPublished          Boolean   @default(true)
+  createdById          Int
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  post                 Post?     @relation(fields: [postId], references: [id], onDelete: SetNull)
+  createdBy            User      @relation(fields: [createdById], references: [id])
+
+  @@index([startAt])
+  @@index([type])
+  @@map("events")
+}
+
+enum EventType {
+  MEETING         // Lịch họp
+  WORK_SCHEDULE   // Lịch công tác
+  TRAINING        // Bồi dưỡng nghiệp vụ
+  EXAM            // Kiểm tra kết quả tập sự
+  CONFERENCE      // Hội nghị, hội thảo
+  OTHER
+}
+
+// Slider, banner, ô liên kết nhanh, logo đối tác
+model Banner {
+  id           Int            @id @default(autoincrement())
+  title        String
+  description  String?
+  imageUrl     String?
+  icon         String?
+  linkUrl      String?
+  openInNewTab Boolean        @default(false)
+  position     BannerPosition
+  order        Int            @default(0)
+  isActive     Boolean        @default(true)
+  startAt      DateTime?
+  endAt        DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([position, isActive, order])
+  @@map("banners")
+}
+
+enum BannerPosition {
+  HOME_SLIDER
+  HOME_FEATURED   // Banner thông báo nổi bật
+  HOME_INLINE     // Banner ngang giữa các khối
+  QUICK_LINK      // Ô liên kết nhanh (hồ sơ gia nhập, tập sự...)
+  PARTNER         // Logo đơn vị liên kết
+  SIDEBAR
+}
+
+model MenuItem {
+  id           Int          @id @default(autoincrement())
+  label        String
+  url          String?
+  parentId     Int?
+  location     MenuLocation @default(HEADER)
+  order        Int          @default(0)
+  isActive     Boolean      @default(true)
+  openInNewTab Boolean      @default(false)
+
+  parent       MenuItem?    @relation("MenuTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children     MenuItem[]   @relation("MenuTree")
+
+  @@index([location, parentId, order])
+  @@map("menu_items")
+}
+
+enum MenuLocation {
+  HEADER
+  FOOTER
+}
+
+// Cấu hình chung: liên hệ, tài khoản ngân hàng, mạng xã hội...
+model SiteSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@map("site_settings")
+}
+
+// Ảnh chụp số liệu Cloudinary Usage API (lịch sử tiêu thụ). Đơn vị dung lượng: byte.
+// Gói tính theo credits (vd Free) không có limit riêng cho storage/bandwidth/transformations => để null.
+// image/video/rawCount và *Bytes lấy từ Search API (thống kê tài nguyên), KHÔNG cộng vào số liệu Usage API.
+model CloudinaryUsageSnapshot {
+  id                     Int       @id @default(autoincrement())
+  plan                   String?
+  usageDate              DateTime? // last_updated của Cloudinary (ngày số liệu được chốt)
+  storageUsage           Float?
+  storageLimit           Float?
+  storageCredits         Float?
+  bandwidthUsage         Float?
+  bandwidthLimit         Float?
+  bandwidthCredits       Float?
+  transformationsUsage   Float?
+  transformationsLimit   Float?
+  transformationsCredits Float?
+  creditsUsage           Float?
+  creditsLimit           Float?
+  resourcesCount         Int?
+  derivedResourcesCount  Int?
+  imageCount             Int?
+  videoCount             Int?
+  rawCount               Int?
+  imageBytes             Float?
+  videoBytes             Float?
+  rawBytes               Float?
+  resourceBytesComplete  Boolean?  // false: số trang quét vượt giới hạn, *Bytes chỉ là một phần
+  raw                    Json?     // response gốc của Usage API (không chứa thông tin xác thực)
+  source                 String    @default("manual") // manual | scheduled
+  syncedById             Int?
+  syncedAt               DateTime  @default(now())
+  createdAt              DateTime  @default(now())
+
+  @@index([syncedAt])
+  @@map("cloudinary_usage_snapshots")
+}
+
+// Câu hỏi thường gặp do Đoàn duyệt: nguồn ưu tiên cao nhất của trợ lý ảo.
+// Chỉ câu hỏi isPublished = true mới được trợ lý dùng để trả lời.
+model ChatbotFaq {
+  id          Int      @id @default(autoincrement())
+  question    String
+  answer      String   @db.Text
+  keywords    String?  // từ khóa/cách hỏi khác, cách nhau bởi dấu phẩy
+  topic       String?
+  isPublished Boolean  @default(false)
+  order       Int      @default(0)
+  createdById Int?
+  updatedById Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isPublished])
+  @@map("chatbot_faqs")
+}

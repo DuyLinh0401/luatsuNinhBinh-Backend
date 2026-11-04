@@ -1,0 +1,51 @@
+{
+  "name": "backend",
+  "version": "1.0.0",
+  "description": "VieLaw Backend API",
+  "main": "src/server.js",
+  "scripts": {
+    "dev": "nodemon src/server.js",
+    "start": "node src/server.js",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:seed": "node prisma/seed.js",
+    "prisma:seed-portal": "node prisma/seed-portal.js",
+    "prisma:studio": "prisma studio",
+    "clean": "rm -rf node_modules package-lock.json",
+    "migrate:images": "node scripts/migrate-images-to-cloudinary.js"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js && node prisma/seed-portal.js"
+  },
+  "dependencies": {
+    "@google/genai": "^2.32.0",
+    "@heroicons/react": "^2.2.0",
+    "@mozilla/readability": "^0.6.0",
+    "@prisma/client": "^5.22.0",
+    "bcryptjs": "^2.4.3",
+    "cloudinary": "^2.11.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.0",
+    "helmet": "^7.1.0",
+    "jsdom": "^29.1.1",
+    "jsonwebtoken": "^9.0.2",
+    "morgan": "^1.10.0",
+    "multer": "^2.0.2",
+    "nodemailer": "^6.10.1",
+    "otplib": "^12.0.1",
+    "pg": "^8.20.0",
+    "prisma": "^5.22.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.4"
+  },
+  "keywords": [
+    "vielaw",
+    "law-firm",
+    "api"
+  ],
+  "author": "VieLaw",
+  "license": "ISC"
+}
