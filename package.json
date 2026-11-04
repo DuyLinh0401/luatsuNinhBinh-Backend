@@ -12,7 +12,9 @@
     "prisma:seed-portal": "node prisma/seed-portal.js",
     "prisma:studio": "prisma studio",
     "clean": "rm -rf node_modules package-lock.json",
-    "migrate:images": "node scripts/migrate-images-to-cloudinary.js"
+    "migrate:images": "node scripts/migrate-images-to-cloudinary.js",
+    "postinstall": "prisma generate",
+    "start:prod": "prisma migrate deploy && node src/server.js"
   },
   "prisma": {
     "seed": "node prisma/seed.js && node prisma/seed-portal.js"
@@ -47,5 +49,8 @@
     "api"
   ],
   "author": "VieLaw",
-  "license": "ISC"
+  "license": "ISC",
+  "engines": {
+    "node": ">=20"
+  }
 }

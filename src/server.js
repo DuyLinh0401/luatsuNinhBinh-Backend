@@ -12,9 +12,11 @@ const app = express();
 // (giới hạn đăng nhập sai theo IP dựa vào đây)
 if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || 1);
 
-// ✅ Cấu hình CORS đúng cách
+// CORS: chỉ cho phép các origin trong CORS_ORIGIN (phân tách bằng dấu phẩy)
+const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:3000,http://localhost:3001,http://localhost:3002')
+  .split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean);
 app.use(cors({
-  origin: ['http://localhost:3000', 'http://localhost:3001', 'http://localhost:3002'],
+  origin: corsOrigins,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
@@ -46,7 +48,6 @@ const { router: uploadRoutes, UPLOAD_ROOT } = require('./routes/uploadRoutes');
 
 // Middleware
 app.use(helmet());
-app.use(cors());
 app.use(express.json({ limit: '5mb' }));
 // Body JSON sai định dạng / quá lớn: trả lỗi JSON tiếng Việt thay vì trang lỗi HTML mặc định
 app.use((err, req, res, next) => {
@@ -54,7 +55,7 @@ app.use((err, req, res, next) => {
   if (err.type === 'entity.too.large') return res.status(413).json({ success: false, message: 'Dữ liệu gửi lên quá lớn' });
   next(err);
 });
-app.use(morgan('dev'));
+app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
 // Tệp tải lên: cho phép frontend khác origin hiển thị ảnh và nhúng PDF trong iframe
 // (helmet mặc định đặt CORP same-origin và X-Frame-Options SAMEORIGIN)
