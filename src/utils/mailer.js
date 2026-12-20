@@ -17,7 +17,11 @@ const getTransporter = () => {
       host: process.env.SMTP_HOST,
       port: Number(process.env.SMTP_PORT) || 587,
       secure: process.env.SMTP_SECURE === 'true',
-      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD }
+      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+      // Báo lỗi sớm thay vì treo request vài phút khi cổng SMTP bị chặn (vd. Render gói miễn phí)
+      connectionTimeout: 15000,
+      greetingTimeout: 10000,
+      socketTimeout: 30000
     });
   }
   return transporter;

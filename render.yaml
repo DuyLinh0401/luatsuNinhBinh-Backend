@@ -1,0 +1,62 @@
+# Render Blueprint: môi trường THỬ NGHIỆM (gói miễn phí). Bản chạy thật sẽ ở VPS riêng.
+# Tạo: Render Dashboard > New > Blueprint > chọn repo này. Render đọc file này và hỏi các biến sync: false.
+#
+# Giới hạn gói miễn phí cần biết:
+# - Ngủ sau ~15 phút không có truy cập, lần gọi đầu chờ khoảng 1 phút.
+# - Đĩa không lưu lâu dài: tài liệu PDF/Word tải lên (uploads/) mất khi deploy hoặc khởi động lại.
+#   Ảnh và video nằm trên Cloudinary nên không bị ảnh hưởng.
+# - Chặn SMTP (cổng 465/587): không gửi được email, nên dùng MAIL_TRANSPORT=json bên dưới.
+services:
+  - type: web
+    name: luatsuninhbinh-backend # => https://luatsuninhbinh-backend.onrender.com (frontend trỏ vào địa chỉ này)
+    runtime: node
+    plan: free
+    region: singapore # cùng khu vực với Neon (aws-ap-southeast-1)
+    branch: main
+    autoDeploy: true
+    buildCommand: npm ci && npx prisma generate
+    # Chạy migration trên Neon (DIRECT_URL) rồi khởi động server
+    startCommand: npm run start:prod
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      # Render đứng sau một tầng proxy: tin đúng 1 tầng để req.ip là IP thật
+      # (giới hạn đăng nhập sai, chatbot, form liên hệ tính theo IP)
+      - key: TRUST_PROXY
+        value: "1"
+      - key: CORS_ORIGIN
+        value: https://luatsu-ninh-binh-frontend.vercel.app
+      - key: APP_URL
+        value: https://luatsu-ninh-binh-frontend.vercel.app
+      # Thử nghiệm: không gửi email thật, nội dung email (kể cả mật khẩu tạm) in ra Logs của service.
+      # Trên VPS: bỏ biến này và đặt SMTP_* để gửi qua Gmail.
+      - key: MAIL_TRANSPORT
+        value: json
+      # Khoá ký JWT: Render tự sinh chuỗi ngẫu nhiên 256-bit, không ai cần biết giá trị
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: CLOUDINARY_CLOUD_NAME
+        value: dcupkaad1
+      - key: CLOUDINARY_FOLDER
+        value: lawnb
+      - key: GEMINI_MODELS
+        value: gemini-3.5-flash,gemini-flash-latest,gemini-flash-lite-latest
+      # Bí mật: nhập trên dashboard khi tạo Blueprint (lấy từ backend/.env.render trên máy)
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      # Phải giống hệt khoá đang dùng: secret 2FA trong database đã được mã hoá bằng khoá này
+      - key: TWO_FACTOR_ENCRYPTION_KEY
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
