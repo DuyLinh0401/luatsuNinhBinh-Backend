@@ -1,8 +1,13 @@
 const jwt = require('jsonwebtoken');
 
+// Access token nằm trong localStorage: nếu bị lộ (vd. qua XSS) thì chỉ dùng được trong thời gian ngắn.
+// Cố định trong code, không đọc JWT_EXPIRES_IN, để môi trường cũ còn đặt "7d" không kéo dài lại.
+// Frontend tự làm mới bằng refresh token khi hết hạn.
+const ACCESS_TOKEN_TTL = '30m';
+
 const generateTokens = (user) => {
   const payload = { id: user.id, username: user.username, email: user.email };
-  const accessToken = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN });
+  const accessToken = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: ACCESS_TOKEN_TTL });
   const refreshToken = jwt.sign(payload, process.env.JWT_REFRESH_SECRET, { expiresIn: '30d' });
   return { accessToken, refreshToken };
 };

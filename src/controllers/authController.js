@@ -10,6 +10,8 @@ const {
   assertAccountNotLocked,
   recordAccountFailure,
   lockMessage,
+  isTrustedDevice,
+  rememberDevice,
   LOGIN_GUARD_RESET
 } = require('../utils/loginGuard');
 const {
@@ -49,10 +51,11 @@ const findUserByIdentifier = async (identifier) => {
   return users[0] || null;
 };
 
-// Ghi nhận đăng nhập sai (mật khẩu hoặc mã 2FA); sai quá giới hạn thì tạm khóa và báo qua email
-const failLogin = async (req, user, message) => {
+// Ghi nhận đăng nhập sai (mật khẩu hoặc mã 2FA); sai quá giới hạn thì tạm khóa và báo qua email.
+// Từ thiết bị quen: chỉ tính theo IP, không góp vào khoá tài khoản.
+const failLogin = async (req, user, message, trusted = false) => {
   recordIpFailure(req.ip);
-  if (user) {
+  if (user && !trusted) {
     const lockedUntil = await recordAccountFailure(user);
     if (lockedUntil) {
       notify(() => sendLoginLocked(user, lockedUntil, req.ip));
@@ -62,15 +65,21 @@ const failLogin = async (req, user, message) => {
   throw new HttpError(401, message);
 };
 
-// Đăng nhập thành công: cấp token, xóa bộ đếm sai
-const issueSession = async (res, user, extraData = {}) => {
+// Đăng nhập thành công: cấp token, ghi nhớ thiết bị, xóa bộ đếm sai.
+// Từ thiết bị quen thì giữ nguyên bộ đếm / khoá: khoá đang chặn kẻ dò mật khẩu ở thiết bị lạ,
+// chủ tài khoản đăng nhập không được mở lại thêm lượt đoán cho họ.
+const issueSession = async (req, res, user, extraData = {}, trusted = false) => {
   const tokens = generateTokens(user);
+  const { deviceToken, trustedDevices } = rememberDevice(user, req.body.deviceToken);
   const updated = await prisma.user.update({
     where: { id: user.id },
-    data: { refreshToken: tokens.refreshToken, lastLogin: new Date(), ...LOGIN_GUARD_RESET, ...extraData },
+    data: {
+      refreshToken: tokens.refreshToken, lastLogin: new Date(), trustedDevices,
+      ...(!trusted && LOGIN_GUARD_RESET), ...extraData
+    },
     include: ROLE_PERMISSION_INCLUDE
   });
-  res.json({ success: true, data: { user: toAuthUser(updated), ...tokens } });
+  res.json({ success: true, data: { user: toAuthUser(updated), ...tokens, deviceToken } });
 };
 
 // Bước 1: tài khoản + mật khẩu. Tài khoản đã bật 2FA nhận challengeToken để sang bước 2.
@@ -82,15 +91,16 @@ const login = asyncHandler(async (req, res) => {
   assertIpAllowed(req.ip);
 
   const user = await findUserByIdentifier(username);
-  if (user) assertAccountNotLocked(user);
-  if (!user || !(await bcrypt.compare(password, user.password))) await failLogin(req, user, INVALID_LOGIN);
+  const trusted = isTrustedDevice(user, req.body.deviceToken);
+  if (user && !trusted) assertAccountNotLocked(user);
+  if (!user || !(await bcrypt.compare(password, user.password))) await failLogin(req, user, INVALID_LOGIN, trusted);
   if (!user.isActive) throw new HttpError(403, 'Tài khoản đã bị khóa');
 
   if (user.twoFactorEnabled) {
     // Chưa xóa bộ đếm sai: nếu không, kẻ biết mật khẩu có thể đoán mã 2FA vô hạn
     return res.json({ success: true, data: { twoFactorRequired: true, challengeToken: generateTwoFactorChallenge(user) } });
   }
-  await issueSession(res, user);
+  await issueSession(req, res, user, {}, trusted);
 }, 'Lỗi đăng nhập');
 
 // Bước 2: mã 6 số từ ứng dụng xác thực, hoặc một mã dự phòng
@@ -106,7 +116,8 @@ const loginTwoFactor = asyncHandler(async (req, res) => {
   if (!user || !user.isActive || !user.twoFactorEnabled || passwordChangedSince) {
     throw new HttpError(401, CHALLENGE_EXPIRED, 'TWO_FACTOR_CHALLENGE_EXPIRED');
   }
-  assertAccountNotLocked(user);
+  const trusted = isTrustedDevice(user, req.body.deviceToken);
+  if (!trusted) assertAccountNotLocked(user);
 
   let extraData = null;
   if (isBackupCodeFormat(code)) {
@@ -116,9 +127,9 @@ const loginTwoFactor = asyncHandler(async (req, res) => {
     const step = verifyTotp(user.twoFactorSecret, code, user.twoFactorLastStep);
     if (step !== null) extraData = { twoFactorLastStep: step };
   }
-  if (!extraData) await failLogin(req, user, INVALID_CODE);
+  if (!extraData) await failLogin(req, user, INVALID_CODE, trusted);
 
-  await issueSession(res, user, extraData);
+  await issueSession(req, res, user, extraData, trusted);
 }, 'Lỗi xác thực 2 bước');
 
 const refreshToken = async (req, res) => {
@@ -140,8 +151,10 @@ const refreshToken = async (req, res) => {
   }
 };
 
+// Đăng xuất: huỷ refresh token và mọi access token đã cấp (kể cả token bị lộ chưa hết hạn).
+// Hệ thống chỉ giữ một refresh token mỗi tài khoản, nên đăng xuất vốn đã kết thúc phiên trên mọi thiết bị.
 const logout = async (req, res) => {
-  await prisma.user.update({ where: { id: req.user.id }, data: { refreshToken: null } });
+  await prisma.user.update({ where: { id: req.user.id }, data: { refreshToken: null, sessionsRevokedAt: new Date() } });
   res.json({ success: true, message: 'Đăng xuất thành công' });
 };
 

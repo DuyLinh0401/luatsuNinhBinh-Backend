@@ -20,8 +20,9 @@ const protect = async (req, res, next) => {
 
     if (!user || !user.isActive) return res.status(401).json({ success: false, message: 'Tài khoản không hợp lệ' });
 
-    // Token cấp trước lần đổi / cấp lại mật khẩu gần nhất không còn hiệu lực
-    if (user.passwordChangedAt && decoded.iat < Math.floor(user.passwordChangedAt.getTime() / 1000)) {
+    // Token cấp trước lần đổi / cấp lại mật khẩu hoặc lần đăng xuất gần nhất không còn hiệu lực
+    const issuedBefore = (date) => date && decoded.iat < Math.floor(date.getTime() / 1000);
+    if (issuedBefore(user.passwordChangedAt) || issuedBefore(user.sessionsRevokedAt)) {
       return res.status(401).json({ success: false, message: 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại' });
     }
 

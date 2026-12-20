@@ -1,24 +1,41 @@
 const prisma = require('../utils/prisma');
-const { HttpError, asyncHandler, parsePagination, paginated, toInt, toDate, assertEnum } = require('../utils/http');
+const { HttpError, asyncHandler, parsePagination, paginated, toInt, toDate, assertEnum, pick } = require('../utils/http');
 const { values } = require('../utils/labels');
+const { uniqueSlug } = require('../utils/slug');
+const { foldSearch } = require('../utils/search');
 
 const PROFILE_INCLUDE = {
   organization: { select: { id: true, name: true, slug: true, type: true, address: true, phone: true } },
   practiceAreas: { include: { practiceArea: { select: { id: true, name: true, slug: true } } } }
 };
 
-const serializeLawyer = (lawyer) =>
-  lawyer && { ...lawyer, practiceAreas: (lawyer.practiceAreas || []).map((lp) => lp.practiceArea) };
+// searchText là cột nội bộ cho tra cứu, không trả ra API
+const serializeLawyer = (lawyer) => {
+  if (!lawyer) return lawyer;
+  const { searchText, ...rest } = lawyer;
+  return { ...rest, practiceAreas: (lawyer.practiceAreas || []).map((lp) => lp.practiceArea) };
+};
 
-// Chuẩn hoá body: ngày tháng, enum, chuỗi rỗng ở cột unique -> null; tách practiceAreaIds
-const normalizeLawyerBody = ({ languages, practiceAreaIds, practiceAreas, organization, cases, ...data }) => {
+// Chỉ các trường này được ghi từ form quản trị. Không có userId (liên kết tài khoản đăng nhập chỉ
+// làm ở trang Quản lý người dùng, cần quyền MANAGE_USER), id, searchText (cột sinh), createdAt...
+const LAWYER_FIELDS = [
+  'name', 'slug', 'gender', 'birthYear', 'avatar', 'email', 'phone', 'position', 'specialization',
+  'experience', 'biography', 'education', 'awards', 'isActive', 'isFeatured', 'order',
+  'cardNumber', 'cardIssuedDate', 'certificateNumber', 'certificateDate', 'joinedDate',
+  'memberStatus', 'organizationId'
+];
+
+// Chuẩn hoá body: lọc trường cho phép, ngày tháng, enum, chuỗi rỗng ở cột unique -> null; tách practiceAreaIds
+const normalizeLawyerBody = (body) => {
+  const { languages, practiceAreaIds } = body;
+  const data = pick(body, LAWYER_FIELDS);
   for (const key of ['cardIssuedDate', 'certificateDate', 'joinedDate']) {
     if (data[key] !== undefined) data[key] = toDate(data[key]);
   }
   for (const key of ['cardNumber', 'certificateNumber']) {
     if (data[key] === '') data[key] = null;
   }
-  for (const key of ['organizationId', 'userId', 'birthYear', 'experience', 'order']) {
+  for (const key of ['organizationId', 'birthYear', 'experience', 'order']) {
     if (data[key] !== undefined) data[key] = toInt(data[key]) ?? null;
   }
   if (data.memberStatus !== undefined) data.memberStatus = assertEnum(data.memberStatus, values('lawyerStatus'), 'Trạng thái hành nghề');
@@ -46,13 +63,9 @@ const DIRECTORY_SELECT = {
 const buildDirectoryWhere = (query, baseWhere) => {
   const { q, organization, practiceArea, memberStatus } = query;
   const where = { ...baseWhere };
-  if (q) {
-    where.OR = [
-      { name: { contains: q, mode: 'insensitive' } },
-      { cardNumber: { contains: q, mode: 'insensitive' } },
-      { certificateNumber: { contains: q, mode: 'insensitive' } }
-    ];
-  }
+  // Tìm không dấu trên họ tên, số thẻ, số CCHN: "nguyen" khớp "Nguyễn"
+  const keyword = q ? foldSearch(q) : '';
+  if (keyword) where.searchText = { contains: keyword };
   if (organization) where.organization = toInt(organization) ? { id: toInt(organization) } : { slug: organization };
   if (practiceArea) where.practiceAreas = { some: { practiceArea: { slug: practiceArea } } };
   if (memberStatus) where.memberStatus = assertEnum(memberStatus, values('lawyerStatus'), 'Trạng thái hành nghề');
@@ -80,13 +93,13 @@ const getManagedLawyers = asyncHandler((req, res) => {
   return listLawyers(req, res, buildDirectoryWhere(req.query, base), { ...DIRECTORY_SELECT, isActive: true, isFeatured: true });
 }, 'Lỗi lấy danh sách luật sư');
 
-// Lấy danh sách luật sư
+// Lấy danh sách luật sư (route công khai, không cần đăng nhập): luôn chỉ luật sư đang hiển thị.
+// Quản trị xem cả luật sư ẩn qua GET /manage.
 const getLawyers = async (req, res) => {
   try {
-    const { isActive, isFeatured, specialization, page = 1, limit = 10 } = req.query;
-    const where = {};
-    
-    if (isActive !== undefined) where.isActive = isActive === 'true';
+    const { isFeatured, specialization, page = 1, limit = 10 } = req.query;
+    const where = { isActive: true };
+
     if (isFeatured !== undefined) where.isFeatured = isFeatured === 'true';
     if (specialization) where.specialization = specialization;
 
@@ -103,7 +116,7 @@ const getLawyers = async (req, res) => {
     res.json({
       success: true,
       data: {
-        items,
+        items: items.map(serializeLawyer),
         pagination: {
           page: parseInt(page),
           limit: parseInt(limit),
@@ -125,7 +138,7 @@ const getAllLawyers = async (req, res) => {
       where: { isActive: true },
       orderBy: { order: 'asc' }
     });
-    res.json({ success: true, data: lawyers });
+    res.json({ success: true, data: lawyers.map(serializeLawyer) });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Lỗi lấy danh sách luật sư' });
   }
@@ -172,7 +185,9 @@ const getLawyerById = async (req, res) => {
 // Tạo luật sư mới
 const createLawyer = asyncHandler(async (req, res) => {
   const { data, practiceAreaIds } = normalizeLawyerBody(req.body);
-  if (!data.name || !data.slug) throw new HttpError(400, 'Thiếu họ tên hoặc slug');
+  if (!data.name?.trim()) throw new HttpError(400, 'Thiếu họ tên');
+  // Hai luật sư trùng họ tên là chuyện thường: tự thêm hậu tố -2, -3... thay vì báo lỗi trùng slug
+  data.slug = await uniqueSlug(prisma.lawyer, data.slug || data.name);
 
   const lawyer = await prisma.lawyer.create({
     data: {
@@ -190,9 +205,11 @@ const createLawyer = asyncHandler(async (req, res) => {
 const updateLawyer = asyncHandler(async (req, res) => {
   const { id, createdAt, updatedAt, ...body } = req.body;
   const { data, practiceAreaIds } = normalizeLawyerBody(body);
+  const lawyerId = parseInt(req.params.id);
+  if (data.slug !== undefined) data.slug = await uniqueSlug(prisma.lawyer, data.slug || data.name, lawyerId);
 
   const lawyer = await prisma.lawyer.update({
-    where: { id: parseInt(req.params.id) },
+    where: { id: lawyerId },
     data: { ...data, practiceAreas: practiceAreaWrite(practiceAreaIds, true) },
     include: PROFILE_INCLUDE
   });

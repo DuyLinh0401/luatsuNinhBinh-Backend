@@ -1,4 +1,5 @@
 // Giới hạn đăng nhập sai: theo tài khoản (lưu DB) và theo địa chỉ IP (trong bộ nhớ)
+const crypto = require('crypto');
 const prisma = require('./prisma');
 const { HttpError } = require('./http');
 
@@ -63,7 +64,30 @@ const recordAccountFailure = async (user) => {
 
 const LOGIN_GUARD_RESET = { failedLoginCount: 0, lastFailedLoginAt: null, lockedUntil: null };
 
+// --- Thiết bị quen ---
+// Tên đăng nhập của luật sư (số thẻ, số CCHN) là thông tin công khai trên trang tra cứu, nên ai cũng
+// có thể cố tình nhập sai để khoá tài khoản người khác. Thiết bị đã đăng nhập thành công giữ một mã
+// ngẫu nhiên (server chỉ lưu bản băm); từ thiết bị đó, khoá tài khoản không áp dụng và nhập sai không
+// tính vào khoá tài khoản (giới hạn theo IP vẫn áp dụng). Mã này không thay được mật khẩu hay 2FA.
+const MAX_TRUSTED_DEVICES = 10;
+const hashDevice = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+const isTrustedDevice = (user, token) =>
+  typeof token === 'string' && token.length >= 32 && token.length <= 128 &&
+  (user?.trustedDevices || []).includes(hashDevice(token));
+
+// Sau khi đăng nhập thành công: giữ mã cũ nếu thiết bị đã quen, không thì cấp mã mới.
+// Trả về mã gửi cho thiết bị và danh sách băm cần lưu (mới nhất trước, tối đa MAX_TRUSTED_DEVICES).
+const rememberDevice = (user, token) => {
+  const deviceToken = isTrustedDevice(user, token) ? token : crypto.randomBytes(32).toString('base64url');
+  const hash = hashDevice(deviceToken);
+  const trustedDevices = [hash, ...(user.trustedDevices || []).filter((h) => h !== hash)].slice(0, MAX_TRUSTED_DEVICES);
+  return { deviceToken, trustedDevices };
+};
+
 module.exports = {
+  isTrustedDevice,
+  rememberDevice,
   MAX_FAILED_PER_ACCOUNT,
   ACCOUNT_LOCK_MINUTES,
   assertIpAllowed,

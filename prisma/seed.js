@@ -1,5 +1,6 @@
 const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
+const { generatePassword } = require('../src/utils/password');
 require('dotenv').config();
 
 const prisma = new PrismaClient();
@@ -55,7 +56,11 @@ const permissions = [
   console.log('✅ Created roles');
 
   // Tạo users
-  const adminPassword = await bcrypt.hash('Admin@123', 10);
+  // Mật khẩu ngẫu nhiên mỗi lần seed (không dùng mật khẩu cố định: ai đọc mã nguồn cũng biết),
+  // chỉ áp dụng khi tài khoản chưa tồn tại; lần đăng nhập đầu bắt buộc đổi.
+  const adminPlain = generatePassword();
+  const staffPlain = generatePassword();
+  const adminPassword = await bcrypt.hash(adminPlain, 10);
   const admin = await prisma.user.upsert({
     where: { username: 'admin' },
     update: {},
@@ -63,12 +68,13 @@ const permissions = [
       username: 'admin',
       email: 'admin@vielaw.com',
       password: adminPassword,
+      mustChangePassword: true,
       fullName: 'Quản trị viên',
       isActive: true,
     },
   });
 
-  const staffPassword = await bcrypt.hash('Staff@123', 10);
+  const staffPassword = await bcrypt.hash(staffPlain, 10);
   const staff = await prisma.user.upsert({
     where: { username: 'staff.nguyen' },
     update: {},
@@ -76,6 +82,7 @@ const permissions = [
       username: 'staff.nguyen',
       email: 'nguyen@vielaw.com',
       password: staffPassword,
+      mustChangePassword: true,
       fullName: 'Nguyễn Văn A',
       isActive: true,
     },
@@ -236,9 +243,9 @@ console.log('✅ Created lawyers');
   console.log('✅ Created offices');
 
   console.log('\n🎉 Seed completed successfully!');
-  console.log('📝 Tài khoản đăng nhập:');
-  console.log('   Admin: admin / Admin@123');
-  console.log('   Staff: staff.nguyen / Staff@123');
+  console.log('📝 Mật khẩu tạm (chỉ đúng nếu tài khoản vừa được tạo trong lần seed này; bắt buộc đổi khi đăng nhập):');
+  console.log(`   Admin: admin / ${adminPlain}`);
+  console.log(`   Staff: staff.nguyen / ${staffPlain}`);
 }
 
 main()

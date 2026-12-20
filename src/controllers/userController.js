@@ -213,6 +213,8 @@ const resetUserPassword = asyncHandler(async (req, res) => {
       mustChangePassword: true,
       passwordChangedAt: new Date(), // đăng xuất mọi phiên đang mở
       refreshToken: null,
+      trustedDevices: [], // thiết bị của người chiếm tài khoản (nếu có) không còn được miễn khoá
+
       ...LOGIN_GUARD_RESET
     }
   });

@@ -5,20 +5,23 @@ const {
 } = require('../utils/http');
 const { uniqueSlug } = require('../utils/slug');
 const { values } = require('../utils/labels');
+const { foldSearch } = require('../utils/search');
 
 const buildWhere = (query) => {
   const where = {};
   if (query.type) where.type = assertEnum(query.type, values('organizationType'), 'Loại hình');
   if (query.status) where.status = assertEnum(query.status, values('organizationStatus'), 'Trạng thái');
-  if (query.q) {
-    where.OR = [
-      { name: { contains: query.q, mode: 'insensitive' } },
-      { registrationNumber: { contains: query.q, mode: 'insensitive' } },
-      { representativeName: { contains: query.q, mode: 'insensitive' } },
-      { address: { contains: query.q, mode: 'insensitive' } }
-    ];
-  }
+  // Tìm không dấu trên tên, số đăng ký, người đại diện, địa chỉ: "ninh binh" khớp "Ninh Bình"
+  const keyword = query.q ? foldSearch(query.q) : '';
+  if (keyword) where.searchText = { contains: keyword };
   return where;
+};
+
+// Bỏ cột nội bộ searchText khỏi dữ liệu trả ra API
+const publicOrg = (org) => {
+  if (!org) return org;
+  const { searchText, ...rest } = org;
+  return rest;
 };
 
 const getOrganizations = asyncHandler(async (req, res) => {
@@ -34,7 +37,7 @@ const getOrganizations = asyncHandler(async (req, res) => {
     }),
     prisma.practiceOrganization.count({ where })
   ]);
-  res.json({ success: true, data: paginated(items, total, pagination) });
+  res.json({ success: true, data: paginated(items.map(publicOrg), total, pagination) });
 }, 'Lỗi tra cứu tổ chức hành nghề');
 
 const getOrganizationBySlug = asyncHandler(async (req, res) => {
@@ -49,13 +52,13 @@ const getOrganizationBySlug = asyncHandler(async (req, res) => {
     }
   });
   if (!org) throw new HttpError(404, 'Không tìm thấy tổ chức hành nghề');
-  res.json({ success: true, data: org });
+  res.json({ success: true, data: publicOrg(org) });
 }, 'Lỗi lấy tổ chức hành nghề');
 
 const getOrganizationById = asyncHandler(async (req, res) => {
   const org = await prisma.practiceOrganization.findUnique({ where: { id: parseId(req.params.id) } });
   if (!org) throw new HttpError(404, 'Không tìm thấy tổ chức hành nghề');
-  res.json({ success: true, data: org });
+  res.json({ success: true, data: publicOrg(org) });
 }, 'Lỗi lấy tổ chức hành nghề');
 
 const ORG_FIELDS = ['name', 'registrationNumber', 'representativeName', 'address', 'phone', 'email', 'website'];
@@ -74,7 +77,7 @@ const createOrganization = asyncHandler(async (req, res) => {
   const data = buildData(req.body);
   data.slug = await uniqueSlug(prisma.practiceOrganization, req.body.slug || req.body.name);
   const org = await prisma.practiceOrganization.create({ data });
-  res.status(201).json({ success: true, data: org });
+  res.status(201).json({ success: true, data: publicOrg(org) });
 }, 'Lỗi tạo tổ chức hành nghề');
 
 const updateOrganization = asyncHandler(async (req, res) => {
@@ -82,7 +85,7 @@ const updateOrganization = asyncHandler(async (req, res) => {
   const data = buildData(req.body);
   if (req.body.slug) data.slug = await uniqueSlug(prisma.practiceOrganization, req.body.slug, id);
   const org = await prisma.practiceOrganization.update({ where: { id }, data });
-  res.json({ success: true, data: org });
+  res.json({ success: true, data: publicOrg(org) });
 }, 'Lỗi cập nhật tổ chức hành nghề');
 
 const deleteOrganization = asyncHandler(async (req, res) => {
